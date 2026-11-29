@@ -76,6 +76,7 @@ input[type=range]{width:100%;height:32px;accent-color:var(--accent)}
 #viewport{position:absolute;inset:0;overflow:hidden;touch-action:none}
 #content{position:absolute;left:0;right:0;top:0;will-change:transform;text-align:center;font-weight:600;white-space:pre-wrap;overflow-wrap:break-word}
 #text{margin:0 auto;display:block}
+#text .s1{color:var(--alt,inherit)}
 #dimTop{position:absolute;left:0;right:0;top:0;background:var(--dim);pointer-events:none}
 #band{position:absolute;left:0;right:0;pointer-events:none;border-top:2px solid var(--accent);border-bottom:2px solid var(--accent);opacity:.55}
 #band::before,#band::after{content:"";position:absolute;top:50%;width:0;height:0;border:14px solid transparent;transform:translateY(-50%)}
@@ -149,6 +150,15 @@ input[type=range]{width:100%;height:32px;accent-color:var(--accent)}
           <div class="field"><label>Line spacing <b id="lineV"></b></label><input id="line" type="range" min="1" max="2.2" step="0.05"></div>
           <div class="field"><label>Reading line height <b id="bandLinesV"></b></label><input id="bandLines" type="range" min="1" max="5" step="0.5"></div>
           <div class="field"><label>Countdown before start <b id="countdownV"></b></label><input id="countdown" type="range" min="0" max="10" step="1"></div>
+          <div class="field"><label>Alternate sentence colors</label>
+            <div class="seg" id="altColor">
+              <button data-v="off">Off</button>
+              <button data-v="red">Red</button>
+              <button data-v="yellow">Yellow</button>
+              <button data-v="cyan">Cyan</button>
+              <button data-v="green">Green</button>
+            </div>
+          </div>
           <div class="seg" id="theme">
             <button data-v="dark">White on black</button>
             <button data-v="amber">Yellow on black</button>
@@ -249,6 +259,7 @@ input[type=range]{width:100%;height:32px;accent-color:var(--accent)}
     <div class="bar">
       <button id="cMirror">Mirror ↔</button>
       <button id="cFlip">Flip ↕</button>
+      <button id="cAlt">Sentence colors</button>
       <button id="cCam">Camera</button>
       <button id="cCamFlip" class="hidden">Switch camera</button>
       <button id="cCamSet" class="hidden">Camera settings</button>
@@ -287,6 +298,7 @@ const ACTIONS = [
   ['lineDown',  'Reading line down'],
   ['bandUp',    'Reading line taller'],
   ['bandDown',  'Reading line shorter'],
+  ['altColor',  'Cycle sentence colors'],
   ['widthUp',   'Text wider'],
   ['widthDown', 'Text narrower'],
   ['faster',    'Faster'],
@@ -313,12 +325,13 @@ const DEFAULT_KEYS = {
   lineDown:  [],
   bandUp:    [],
   bandDown:  [],
+  altColor:  [],
   widthUp:   [],
   widthDown: [],
 };
 const DEFAULTS = {
   text: '', size: 64, width: 84, line: 1.4, speed: 30, guide: 30, bandLines: 1, countdown: 3,
-  theme: 'dark', mirror: false, flip: false, showGuide: true, autohide: true,
+  theme: 'dark', altColor: 'red', mirror: false, flip: false, showGuide: true, autohide: true,
   camOn: false, camFacing: 'user', camQuality: '1080', camDevice: '', camOpacity: 55, camMirror: true, recPlay: true,
   keys: DEFAULT_KEYS,
 };
@@ -334,6 +347,54 @@ const THEMES = {
   amber: { bg: '#000',    fg: '#ffd84a', dim: 'rgba(0,0,0,.72)', shadow: '0 2px 10px #000' },
   light: { bg: '#fff',    fg: '#000',    dim: 'rgba(255,255,255,.75)', shadow: '0 1px 10px #fff' },
 };
+// second color for every other sentence: bright on dark backgrounds, darker on the light one (all >= 4.5:1 contrast)
+const ALT = { red: ['#ff6b6b', '#d00000'], yellow: ['#ffd84a', '#8a5a00'], cyan: ['#5ce1ff', '#0070b8'], green: ['#6dff8a', '#0a7a2f'] };
+const ALT_ORDER = ['off', 'red', 'yellow', 'cyan', 'green'];
+function altColorFor(t) {
+  if (!ALT[S.altColor]) return t.fg;
+  const light = t === THEMES.light;
+  const c = ALT[S.altColor][light ? 1 : 0];
+  return c.toLowerCase() === t.fg.toLowerCase() ? (light ? '#000' : '#fff') : c;   // never the same as the main color
+}
+const ABBR = new Set(['mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'inc', 'ltd', 'co', 'mt', 'gov', 'sen', 'rep', 'gen', 'lt', 'sgt', 'capt', 'col', 'rev', 'hon', 'no', 'u.s', 'u.k', 'a.m', 'p.m', 'e.g', 'i.e']);
+// Splits a script into sentences without losing a single character (spaces and line breaks stay attached).
+function splitSentences(text) {
+  const out = []; let start = 0, i = 0; const n = text.length;
+  while (i < n) {
+    const c = text[i];
+    if (c === '\n') {
+      let j = i; while (j < n && text[j] === '\n') j++;
+      const chunk = text.slice(start, j);
+      if (start === i && out.length) out[out.length - 1] += chunk; else out.push(chunk);
+      start = i = j; continue;
+    }
+    if (c === '.' || c === '!' || c === '?') {
+      let j = i + 1;
+      while (j < n && /[.!?]/.test(text[j])) j++;
+      while (j < n && /["'\u201d\u2019)\]]/.test(text[j])) j++;
+      if (j >= n || /\s/.test(text[j])) {
+        let k = j; while (k < n && /[ \t]/.test(text[k])) k++;
+        const next = text[k];
+        const word = ((text.slice(Math.max(0, i - 12), i).match(/([A-Za-z.]+)$/) || ['', ''])[1] || '').toLowerCase();
+        const notEnd = c === '.' && (ABBR.has(word) || /^[a-z]$/.test(word) || (next && /[a-z]/.test(next)));
+        if (!notEnd) { out.push(text.slice(start, k)); start = i = k; continue; }
+      }
+      i = j; continue;
+    }
+    i++;
+  }
+  if (start < n) out.push(text.slice(start));
+  return out;
+}
+function buildText() {
+  const box = el.text; box.textContent = '';
+  let idx = 0;
+  for (const chunk of splitSentences(S.text)) {
+    const sp = document.createElement('span');
+    if (chunk.trim()) sp.className = 's' + (idx++ % 2);
+    sp.textContent = chunk; box.appendChild(sp);
+  }
+}
 const speedPx = () => S.speed * 1.5;               // px per second
 const wordCount = () => (S.text.trim().match(/\S+/g) || []).length;
 
@@ -368,7 +429,7 @@ const TOGGLES = ['mirror', 'flip', 'showGuide', 'autohide', 'camOn', 'camMirror'
 function refreshEditor() {
   document.querySelectorAll('#theme button').forEach(b => b.classList.toggle('on', b.dataset.v === S.theme));
   TOGGLES.forEach(k => $('#' + k).classList.toggle('on', !!S[k]));
-  ['camFacing', 'camQuality'].forEach(id => document.querySelectorAll('#' + id + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === S[id])));
+  ['camFacing', 'camQuality', 'altColor'].forEach(id => document.querySelectorAll('#' + id + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === S[id])));
   const w = wordCount();
   const mins = w / 150;
   el.count.textContent = w ? `${w} words · about ${mins < 1 ? Math.max(1, Math.round(mins * 60)) + ' sec' : mins.toFixed(1) + ' min'} at 150 wpm` : 'No script yet';
@@ -377,7 +438,7 @@ el.script.value = S.text;
 el.script.addEventListener('input', () => { S.text = el.script.value; save(); refreshEditor(); });
 document.querySelectorAll('#theme button').forEach(b => b.onclick = () => { S.theme = b.dataset.v; save(); refreshEditor(); });
 TOGGLES.forEach(k => $('#' + k).onclick = () => { S[k] = !S[k]; save(); refreshEditor(); });
-['camFacing', 'camQuality'].forEach(id => document.querySelectorAll('#' + id + ' button').forEach(b => b.onclick = () => { S[id] = b.dataset.v; if (id === 'camFacing') S.camDevice = ''; save(); refreshEditor(); }));
+['camFacing', 'camQuality', 'altColor'].forEach(id => document.querySelectorAll('#' + id + ' button').forEach(b => b.onclick = () => { S[id] = b.dataset.v; if (id === 'camFacing') S.camDevice = ''; save(); refreshEditor(); }));
 $('#clearBtn').onclick = () => { if (!S.text || confirm('Clear the script?')) { el.script.value = S.text = ''; save(); refreshEditor(); } };
 $('#importBtn').onclick = () => $('#file').click();
 $('#file').onchange = async e => {
@@ -410,7 +471,7 @@ let countTimer = null, hideTimer = null, controlsOn = true, blanked = false, wak
 
 function applyLook(keepPos) {
   const t = THEMES[S.theme] || THEMES.dark, r = document.documentElement.style;
-  r.setProperty('--bg', t.bg); r.setProperty('--fg', t.fg); r.setProperty('--dim', t.dim); r.setProperty('--tshadow', t.shadow);
+  r.setProperty('--bg', t.bg); r.setProperty('--fg', t.fg); r.setProperty('--dim', t.dim); r.setProperty('--tshadow', t.shadow); r.setProperty('--alt', altColorFor(t));
   el.cam.style.opacity = S.camOpacity / 100;
   el.cam.classList.toggle('mirrored', camIsUser && S.camMirror);
   el.prompter.classList.toggle('cam', !!camStream);
@@ -428,6 +489,7 @@ function applyLook(keepPos) {
   maxY = Math.max(0, el.content.offsetHeight - vh);
   setY(keepPos ? ratio * maxY : y);
   $('#cSpeedV').textContent = S.speed; $('#cSizeV').textContent = S.size; $('#cLineV').textContent = S.guide + '%'; $('#cBandV').textContent = bandText(); $('#cWV').textContent = S.width + '%';
+  $('#cAlt').textContent = 'Sentence colors: ' + (S.altColor === 'off' ? 'Off' : S.altColor[0].toUpperCase() + S.altColor.slice(1));
   $('#cMirror').classList.toggle('on', S.mirror); $('#cFlip').classList.toggle('on', S.flip);
 }
 function setY(v) {
@@ -517,7 +579,7 @@ function setBlank(on) { blanked = on; el.blank.classList.toggle('hidden', !on); 
 /* open / close */
 async function openPrompter() {
   if (!S.text.trim()) { el.script.focus(); return; }
-  el.text.textContent = S.text;
+  buildText();
   el.editor.classList.add('hidden'); el.prompter.classList.remove('hidden');
   y = 0; applyLook(false); setY(0); setBlank(false); pause(); startCamera();
   try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -568,6 +630,11 @@ $('#cFwd').onclick = () => setY(y + lines(3));
 $('#cPlay').onclick = toggle;
 $('#cSlow').onclick = () => setSpeed(-2);
 $('#cFast').onclick = () => setSpeed(2);
+function cycleAlt() {
+  S.altColor = ALT_ORDER[(ALT_ORDER.indexOf(S.altColor) + 1) % ALT_ORDER.length]; save();
+  applyLook(true); refreshEditor();
+}
+$('#cAlt').onclick = cycleAlt;
 $('#cWUp').onclick = () => setWidth(4);
 $('#cWDn').onclick = () => setWidth(-4);
 $('#cBandUp').onclick = () => setBand(0.5);
@@ -891,6 +958,7 @@ const run = {
   lineDown: () => setGuide(3),
   bandUp: () => setBand(0.5),
   bandDown: () => setBand(-0.5),
+  altColor: () => cycleAlt(),
   widthUp: () => setWidth(4),
   widthDown: () => setWidth(-4),
   faster: () => setSpeed(2),

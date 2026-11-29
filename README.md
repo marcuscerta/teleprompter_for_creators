@@ -11,6 +11,7 @@ A simple, reliable teleprompter for the iPad. It is one static web page: no acco
 - Smooth auto-scroll with adjustable speed, font size, text width and line spacing. Speed, size, text width, and the reading line's position and height can all be changed live on the reading screen, before or during playback.
 - Reading-line guide, a countdown before it starts, and a "time left" estimate.
 - Three themes: white on black, yellow on black, black on white.
+- **Alternate sentence colors** (red, yellow, cyan or green, or off) make each sentence stand out from the next. The second color adapts to the theme so it stays readable: bright on the dark themes, darker on the white theme (every pair is at least 4.5:1 contrast). Change it in Text & reading line options, or with the **Sentence colors** button on the reading screen.
 - Tap the text to play or pause, drag to scrub, and use the on-screen buttons to jump back or forward a few lines.
 
 **Teleprompter hardware (e.g. Neewer X11)**
